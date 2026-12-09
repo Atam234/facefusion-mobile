@@ -140,7 +140,10 @@ android {
     defaultConfig {
         applicationId = "com.facefusion.mobile$idSuffix"
         buildConfigField("boolean", "DEV_BUILD", (!hasContentGate).toString())
-        minSdk = 31                 // SM8750 / HTP v79 is far above this
+        // 30 = Android 11, for 4 GB phones still on it. Nothing in the native library
+        // needs 31: it imports only base LIBC symbols and the API 8 bitmap calls. Lint's
+        // NewApi check (run in CI) is what keeps the Kotlin side honest about it.
+        minSdk = 30
         targetSdk = 35
         // âš  0.1.1 IS SIGNED WITH A DIFFERENT KEY THAN 0.1.0.  The 0.1.0 keystore was lost,
         // and Android identifies an app by its signature, so this is a DIFFERENT app to

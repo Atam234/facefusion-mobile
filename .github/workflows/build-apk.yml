@@ -70,6 +70,28 @@ jobs:
           ls -la
           test -f libffnative.so
 
+      # minSdk is 30 while the code was written for 31: lint's NewApi check lists every
+      # call that would crash on Android 11. Reported, not fatal, so the APK still builds.
+      - name: Lint (API level check)
+        working-directory: work/android
+        continue-on-error: true
+        run: |
+          ./gradlew --no-daemon :app:lintDebug -PprebuiltNativeDir="$RUNNER_TEMP/native" || true
+          r=app/build/reports/lint-results-debug.xml
+          if [ -f "$r" ]; then
+            python3 - "$r" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          n = 0
+          for i in ET.parse(sys.argv[1]).getroot().iter('issue'):
+              if i.get('id') in ('NewApi', 'InlinedApi', 'UnusedAttribute'):
+                  loc = i.find('location')
+                  where = f"{loc.get('file')}:{loc.get('line')}" if loc is not None else '?'
+                  print(f"{i.get('id')} {where}: {i.get('message')}")
+                  n += 1
+          print(f"API issues: {n}")
+          PY
+          fi
+
       - name: Build
         working-directory: work/android
         run: ./gradlew --no-daemon :app:assembleDebug -PprebuiltNativeDir="$RUNNER_TEMP/native"
