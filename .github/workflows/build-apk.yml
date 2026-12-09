@@ -1,0 +1,93 @@
+# Builds a debug APK from this repository's Kotlin sources, with the native libraries
+# (libffnative.so and the QNN runtime) taken from an upstream FaceFusion Mobile release APK.
+#
+# The native code needs the Qualcomm QNN SDK to compile, which is not public, so it is not
+# compiled here. That is safe only while the native sources and NativePipe.kt match the
+# release the libraries come from -- see work/android/BUILDING.md. UPSTREAM_TAG pins that
+# release; move it when the native side changes.
+#
+# The finished APK is attached to a pre-release on this repository (easy to download on a
+# phone) and also uploaded as a workflow artifact.
+
+name: Build APK
+
+on:
+  push:
+    branches: ["claude/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM_REPO: AbrahamPaulJ/facefusion-mobile
+  UPSTREAM_TAG: v0.9.41
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;34.0.0"
+
+      - name: Native libraries from the upstream release APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/upstream" && cd "$RUNNER_TEMP/upstream"
+          if ! gh release download "$UPSTREAM_TAG" -R "$UPSTREAM_REPO" -p "*.apk"; then
+            echo "::warning::release $UPSTREAM_TAG not found, using the latest release"
+            gh release download -R "$UPSTREAM_REPO" -p "*.apk"
+          fi
+          ls -la
+          # Prefer the gated (non -dev) APK when the release carries both.
+          apk=$(ls *.apk | grep -v -- '-dev' | head -n1 || true)
+          [ -n "$apk" ] || apk=$(ls *.apk | head -n1)
+          echo "using $apk"
+          mkdir -p "$RUNNER_TEMP/native"
+          unzip -q -o "$apk" 'lib/arm64-v8a/*' -d "$RUNNER_TEMP/apk"
+          mv "$RUNNER_TEMP/apk/lib/arm64-v8a" "$RUNNER_TEMP/native/arm64-v8a"
+          cd "$RUNNER_TEMP/native/arm64-v8a"
+          # AndroidX JNI libraries come from the app's own dependencies; a second copy here
+          # is a duplicate-file packaging error.
+          rm -f libimage_processing_util_jni.so libsurface_util_jni.so libandroidx.graphics.path.so
+          ls -la
+          test -f libffnative.so
+
+      - name: Build
+        working-directory: work/android
+        run: ./gradlew --no-daemon :app:assembleDebug -PprebuiltNativeDir="$RUNNER_TEMP/native"
+
+      - name: Collect APK
+        id: apk
+        run: |
+          set -euo pipefail
+          src=$(ls work/android/app/build/outputs/apk/debug/*.apk | head -n1)
+          name="facefusion-mobile-live-lowmem-${GITHUB_RUN_NUMBER}.apk"
+          cp "$src" "$name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.name }}
+          path: ${{ steps.apk.outputs.name }}
+
+      - name: Pre-release with the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${GITHUB_RUN_NUMBER}" "${{ steps.apk.outputs.name }}" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "Test build ${GITHUB_RUN_NUMBER} (Live low memory)" \
+            --notes "Debug build from ${GITHUB_REF_NAME} at ${GITHUB_SHA}. Installs beside the regular app as FaceFusion Debug and downloads its own models."

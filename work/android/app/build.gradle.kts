@@ -69,6 +69,11 @@ val qnnStageScript = rootProject.file("stage_qnn.sh")
 val qnnTiers = (System.getenv("QNN_HTP_TIERS") ?: "68 69 73 75 79 81")
     .trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
 val qnnStage by tasks.registering {
+    // A build from prebuilt native libraries (see prebuiltNativeDir below) takes libffnative
+    // and the QNN runtime from that directory and compiles no C++, so it needs neither the
+    // staged headers nor the staged runtime -- and a machine without the Qualcomm SDK (a CI
+    // runner) cannot stage them anyway.
+    onlyIf { !providers.gradleProperty("prebuiltNativeDir").isPresent }
     doLast {
         val required = mutableListOf(
             file("src/main/cpp/include/QNN/QnnBackend.h"),
