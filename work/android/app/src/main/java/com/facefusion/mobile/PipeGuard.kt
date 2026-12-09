@@ -66,6 +66,25 @@ object PipeGuard {
         return got
     }
 
+    /**
+     * [acquire] with a wait, off the main thread.
+     *
+     * ⚠ Every screen used to call `acquire(who, 5000)` straight from `lifecycleScope.launch`,
+     * which runs on MAIN -- so a busy pipeline blocked the UI thread on this semaphore for up
+     * to five seconds. Five seconds is exactly Android's ANR limit, and on a slow phone the
+     * pipeline is busy that long routinely: the Swap screen's preview loading ncnn models on
+     * a MediaTek CPU holds it for longer than that, and pressing Start on Live then froze the
+     * app into "not responding". The wait now happens on an IO thread.
+     */
+    //
+    // NonCancellable, so a permit taken on the IO thread is always handed back to the
+    // caller (which releases it) rather than lost to a CancellationException on the way.
+    suspend fun acquireWaiting(who: String, timeoutMs: Long): Boolean =
+        kotlinx.coroutines.withContext(
+            kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
+            acquire(who, timeoutMs)
+        }
+
     fun release() {
         holder = null
         permit.release()
