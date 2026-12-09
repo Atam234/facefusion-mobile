@@ -89,6 +89,25 @@ object ModelPaths {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_NCNN_GPU, "auto")
             ?: "auto"
 
+    /**
+     * What "auto" means once memory is counted: CPU on a low memory phone.
+     *
+     * A phone's GPU has no memory of its own, so ncnn's Vulkan path keeps a SECOND copy of
+     * the weights in the same RAM the CPU copy already uses, plus the driver's own buffers.
+     * On a 4 GB phone that is the margin the low-memory killer takes. And the GPU check in
+     * "auto" (verifyGpu) has to run the detector on the GPU to decide -- on the budget
+     * PowerVR and Mali drivers these phones carry, that first Vulkan run is itself where a
+     * native crash happens, before any answer comes back. Reported from a vivo V2026
+     * (Helio, Android 11, 4 GB): one low-memory kill, then a SIGSEGV, and almost nothing
+     * working.
+     *
+     * Only "auto" moves: a user who pinned "gpu" in Settings keeps it.
+     */
+    fun effectiveNcnnGpu(ctx: Context): String {
+        val pinned = ncnnGpu(ctx)
+        return if (pinned == "auto" && lowMemoryOn(ctx)) "cpu" else pinned
+    }
+
     /** Pin the ncnn unit. ⚠ The caller must have released the pipeline first. */
     fun setNcnnGpu(ctx: Context, value: String) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -212,7 +231,7 @@ object ModelPaths {
         // Before any model is opened, so the first open already knows whether it is allowed
         // to look at the GPU at all. Setting it afterwards would leave the models that the
         // pipeline opened first on the unit this is meant to move them off.
-        NativePipe.setNcnnGpu(ncnnGpu(ctx))
+        NativePipe.setNcnnGpu(effectiveNcnnGpu(ctx))
         NativePipe.setNcnnLowMemory(lowMemoryOn(ctx))
         // Native has its own copy of the chain and its own presence check, so filtering
         // the Kotlin chain alone would only redirect the DOWNLOADER -- init would still
