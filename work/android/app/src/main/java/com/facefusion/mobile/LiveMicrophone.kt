@@ -19,7 +19,7 @@ class LiveMicrophone(private val context: Context) {
     fun start(videoStartNs: Long) {
         val file = File.createTempFile("live_mic_", ".m4a", context.cacheDir)
         audio = file
-        val rec = MediaRecorder(context)
+        val rec = newMediaRecorder(context)
         recorder = rec
         rec.setAudioSource(MediaRecorder.AudioSource.MIC)
         rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
@@ -113,3 +113,11 @@ class LiveMicrophone(private val context: Context) {
         audio = null
     }
 }
+
+/**
+ * A MediaRecorder on any supported Android. `MediaRecorder(Context)` is API 31; on Android 11
+ * the no-argument constructor is the only one there is, and it records the same microphone.
+ */
+@Suppress("DEPRECATION")
+internal fun newMediaRecorder(ctx: android.content.Context): MediaRecorder =
+    if (android.os.Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else MediaRecorder()

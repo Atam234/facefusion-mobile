@@ -3373,7 +3373,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         val f = File(cacheDir, "voice_rec.m4a")
-        val r = android.media.MediaRecorder(this)
+        val r = newMediaRecorder(this)
         val ok = runCatching {
             r.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
             r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
