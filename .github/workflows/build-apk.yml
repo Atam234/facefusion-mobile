@@ -35,10 +35,15 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
-
+      # The runner image already carries the Android SDK; android-actions/setup-android
+      # replaced its cmdline-tools and then failed, so the preinstalled sdkmanager is used.
       - name: Android SDK packages
-        run: sdkmanager "platforms;android-35" "build-tools;34.0.0"
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;34.0.0"
 
       - name: Native libraries from the upstream release APK
         env:
