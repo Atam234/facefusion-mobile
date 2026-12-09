@@ -124,6 +124,28 @@ class LiveEngine {
     @Volatile var frontCamera: Boolean = true
 
     /**
+     * Low memory Live, for 4 GB phones. Read at BIND time, like [frontCamera].
+     *
+     * The camera asks for 480p instead of 720p and the display bitmap is capped at 960 px
+     * instead of 1080. Every per-frame buffer -- the YUV planes, the BGR frame inside the
+     * pipeline, the two display bitmaps and the recording buffer -- scales with frame
+     * area, so 480p is roughly 2.2x less of each: at 720p that is ~3.7 MB per display
+     * bitmap and 2.7 MB per BGR frame, at 480p ~1.4 and 1.2. On a phone with ~2 GB free
+     * after the models are loaded, that is the difference between the GC and the
+     * low-memory killer running between frames and not. The swap itself still runs at
+     * 256, so a face fills the same pixels on screen; what is lost is background detail.
+     *
+     * ⚠ 960, not 720: the display scale is an INTEGER divisor, so a 720 cap would halve an
+     * 854x480 frame to 427x240 and blur the very preview this is meant to keep smooth. 960
+     * leaves 480p at scale 1 and still halves a 720p fallback from a camera that offers
+     * nothing smaller.
+     */
+    @Volatile var lowMemory: Boolean = false
+
+    /** The display cap for this session: [kMaxPreview], or 960 when [lowMemory]. */
+    private var maxPreview = 1080
+
+    /**
      * Set to record what the pump produces — roadmap 13b. Null is not recording.
      *
      * Owned by the caller, which starts and stops it; this class only feeds it. That split
@@ -185,6 +207,11 @@ class LiveEngine {
     // nothing to see and everything to pay for.
     private val kMaxPreview = 1080
 
+    // The assign-mode box buffer, reused. A fresh FloatArray per frame was small but was
+    // the one allocation on the plain-boxes path, and on a 4 GB phone every bit of churn
+    // between frames is a GC pause that shows as a stutter.
+    private var boxBuf: FloatArray? = null
+
     /**
      * Binds [frontCamera]'s lens and starts the pump.
      *
@@ -197,6 +224,8 @@ class LiveEngine {
         running = true
         windowStart = System.nanoTime(); windowFrames = 0
         lastGateMs = 0L   // so this session gates its own first frame
+        val low = lowMemory
+        maxPreview = if (low) 960 else kMaxPreview
         val e = Executors.newSingleThreadExecutor()
         exec = e
         val future = ProcessCameraProvider.getInstance(ctx)
@@ -232,7 +261,8 @@ class LiveEngine {
                         .RATIO_16_9_FALLBACK_AUTO_STRATEGY)
                 .setResolutionStrategy(
                     androidx.camera.core.resolutionselector.ResolutionStrategy(
-                        android.util.Size(1280, 720),
+                        if (low) android.util.Size(854, 480)
+                        else android.util.Size(1280, 720),
                         androidx.camera.core.resolutionselector.ResolutionStrategy
                             .FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
                 .build()
@@ -297,6 +327,7 @@ class LiveEngine {
         exec = null
         bufs[0] = null; bufs[1] = null
         recBuf = null
+        boxBuf = null
         fps = 0.0
         if (e == null) { onDrained?.invoke(); return }
         e.shutdown()
@@ -350,7 +381,7 @@ class LiveEngine {
             // what is DRAWN shrinks, and the pane is under 1100 px wide on this phone.
             // Converting at full sensor resolution and letting the GPU shrink it afterwards
             // was pure waste: at 2736x2736 the pixel buffer alone is 30 MB per frame.
-            val scale = maxOf(1, (maxOf(w, h) + kMaxPreview - 1) / kMaxPreview)
+            val scale = maxOf(1, (maxOf(w, h) + maxPreview - 1) / maxPreview)
             val dw = w / scale
             val dh = h / scale
             bufIx = bufIx xor 1
@@ -375,7 +406,9 @@ class LiveEngine {
             // Assign mode already pays for fresh detection. These arrays stay out of the
             // normal Live path so ordinary preview frames allocate nothing extra.
             val originalOut = if (takeFaceSnapshot) ByteArray(w * h * 3) else null
-            val boxesOut = if (wantFaceBoxes) FloatArray(5 * 64) else null
+            val boxesOut = if (wantFaceBoxes) {
+                boxBuf ?: FloatArray(5 * 64).also { boxBuf = it }
+            } else null
             val nowMs = System.currentTimeMillis()
             val gateNow = !gateThreshold.isNaN() && (nowMs - lastGateMs >= kGateIntervalMs)
             if (gateNow) lastGateMs = nowMs

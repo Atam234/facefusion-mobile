@@ -4102,6 +4102,10 @@ class MainActivity : ComponentActivity() {
         if (sources.getOrNull(liveSourceIndex) == null) return
         // Read at bind time by the engine, so it must be set before start() and not after.
         live.frontCamera = liveFrontCamera
+        // 480p capture and a 960 px preview cap on phones under 5 GB, or when Low memory is
+        // pinned on in Settings. See LiveEngine.lowMemory.
+        val lowMem = ModelPaths.lowMemoryOn(this)
+        live.lowMemory = lowMem
         lifecycleScope.launch {
             if (!PipeGuard.acquire("live", 5000)) {
                 liveNote = pipeBusyMessage(); return@launch
@@ -4116,8 +4120,12 @@ class MainActivity : ComponentActivity() {
             // The forced preset. Tracking ON is the whole reason this is watchable; the
             // enhancer and pixel boost are the two settings that most easily turn 25 fps
             // into single digits, so they are pinned unless the override says otherwise.
+            // On a low memory phone the detector also runs half as often (every 8th frame
+            // instead of every 4th): tracking reuses the last frame's landmarks, which is
+            // the cheapest frame this pipeline has, and a slower phone gains the most.
             val opts = (if (liveUseMySettings) base else base.copy(
-                faceEnhance = false, pixelBoost = 1, lipSync = false, trackPeriod = 4,
+                faceEnhance = false, pixelBoost = 1, lipSync = false,
+                trackPeriod = if (lowMem) 8 else 4,
             )).copy(largestOnly = liveLargestOnly,
                     // Swap-only, whatever the Swap screen has on: ~150 ms a face for the
                     // editor is single-digit fps, and the animator moves a still.
@@ -4169,6 +4177,7 @@ class MainActivity : ComponentActivity() {
                 NativePipe.release(); PipeGuard.release(); return@launch
             }
             liveRunning = true
+            if (lowMem) appendLog("live: low memory (480p capture, 960 px preview cap)")
             live.mirrorRecording = liveMirror
             live.faceBoxesEnabled = liveAssignMode
             clearLiveFacePreview()
